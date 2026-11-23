@@ -7,6 +7,9 @@ var KEY = "sdj2026"; // 분소 사람들끼리만 쓰는 간단한 암호(진짜
 var ACC_FIELDS = ["id","date","line","station","kind","unit","type","what","cause","action","part","worker","ftype","nonrun","tRecv","tArr","tDone","note","done","updatedAt"];
 var HIST_FIELDS = ["id","ts","date","line","station","kind","unit","part","count","cu","status","maker","fileUrl"];
 
+var NOTICE_PW = "office2026"; // 공지 쓰기 암호 (사무실만 아는 값으로 바꿔서 쓰세요)
+var NOTICE_FIELDS = ["id","ts","text","by","on"];
+
 function getSS_() {
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty("SS_ID");
@@ -46,6 +49,7 @@ function doGet(e) {
   var coll = p.coll;
   if (coll === "acc") return out_({ ok: true, items: sheetToRows_(getSheet_("acc", ACC_FIELDS), ACC_FIELDS) });
   if (coll === "hist") return out_({ ok: true, items: sheetToRows_(getSheet_("hist", HIST_FIELDS), HIST_FIELDS) });
+  if (coll === "notice") return out_({ ok: true, items: sheetToRows_(getSheet_("notice", NOTICE_FIELDS), NOTICE_FIELDS).slice(-1) });
   return out_({ ok: false, error: "coll" });
 }
 
@@ -58,6 +62,12 @@ function doPost(e) {
   try {
     if (body.coll === "acc") return out_(upsertAcc_(body));
     if (body.coll === "hist") return out_(addHist_(body));
+    if (body.coll === "notice") {
+      if (body.pw !== NOTICE_PW) return out_({ ok: false, error: "pw" });
+      var ns = getSheet_("notice", NOTICE_FIELDS), it = body.item || {};
+      ns.appendRow(NOTICE_FIELDS.map(function (f) { return it[f] !== undefined ? it[f] : ""; }));
+      return out_({ ok: true });
+    }
     if (body.coll === "histlink") return out_(linkHist_(body));
     return out_({ ok: false, error: "coll" });
   } finally { lock.releaseLock(); }

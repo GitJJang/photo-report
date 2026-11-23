@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.30";
+const APP_VERSION = "2.1.31";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -993,7 +993,38 @@ const catIc = { "점검": IC.chk, "검사": IC.ins, "중보수": IC.rep, "수선
 const fmtLR = (t) => String(t || "").replace(/(\d)\s*(상|하)?([좌우])(?![가-힣)])/g, (m, d, ud, lr) => `${d}${ud ? " " + ud : ""}(${lr})`);
 const planRow = (it) => `<div class="prow2 ${lineCls[it.line] || ""}"><span class="bar4"></span><div class="pm"><div class="pt"><span class="cat ${catCls[it.cat] || "c1"}">${catIc[it.cat] || ""}${esc(it.cat)}</span>${it.line ? `<span>${esc(it.line)} ${esc(it.kind || "")}</span>` : ""}</div><div class="px stn">${stnHtml(fmtLR(it.text))}</div></div></div>`;
 let homeCt = (() => { try { return localStorage.getItem("sdj-ct") || "1호선"; } catch (e) { return "1호선"; } })();
+
+/* ---------- 공지사항: 사무실이 쓰고(암호), 업체 포함 모두가 홈 맨 위에서 봄 ---------- */
+async function drawNotice() {
+  const box = $("#hNotice"); if (!box) return;
+  let n = null; try { n = JSON.parse(localStorage.getItem("sdj-notice") || "null"); } catch (e) {}
+  const paint = (n) => {
+    const on = n && n.text && String(n.on) !== "0" && String(n.on).toLowerCase() !== "false";
+    const d = on && n.ts ? new Date(Number(n.ts)) : null;
+    box.innerHTML = (on ? `<div class="notice"><b>📢 공지사항</b><div class="nt">${esc(n.text)}</div><div class="nm">${n.by ? esc(n.by) + " · " : ""}${d ? `${d.getMonth() + 1}/${d.getDate()}` : ""}</div></div>` : "") + `<div style="text-align:right"><button class="nbtn" id="nWrite">${on ? "공지 수정·내리기" : "공지 쓰기"} (사무실)</button></div>`;
+    const nb = $("#nWrite"); if (nb) nb.onclick = () => writeNotice(n);
+  };
+  paint(n);
+  const rows = await syncGet("notice");
+  if (rows && rows.length) {
+    const last = rows.reduce((a, b) => (Number(b.ts) >= Number(a.ts) ? b : a));
+    try { localStorage.setItem("sdj-notice", JSON.stringify(last)); } catch (e) {}
+    paint(last);
+  }
+}
+async function writeNotice(cur) {
+  const pw = (prompt("사무실 공지 암호", "") || "").trim(); if (!pw) return;
+  const on = cur && cur.text && String(cur.on) !== "0";
+  const t = prompt(on ? "공지 내용을 고치세요. 비우면 공지가 내려가요." : "공지 내용을 쓰세요.", on ? cur.text : "");
+  if (t === null) return;
+  const item = { id: String(Date.now()), ts: Date.now(), text: t.trim(), by: myName(), on: t.trim() ? 1 : 0 };
+  let j = null;
+  try { j = await fetch(SYNC_URL, { method: "POST", body: JSON.stringify({ key: SYNC_KEY, coll: "notice", pw, item }) }).then((x) => x.json()); } catch (e) {}
+  if (j && j.ok) { try { localStorage.setItem("sdj-notice", JSON.stringify(item)); } catch (e) {} toast(item.on ? "공지를 올렸어요" : "공지를 내렸어요"); drawNotice(); }
+  else toast(j && j.error === "pw" ? "암호가 달라요" : "공지를 올리지 못했어요 (인터넷·서버 확인)");
+}
 async function renderHome() {
+  drawNotice();
   const [d, pl] = await Promise.all([loadData("sample").catch(() => null), getPlan()]);
   if (!d) { $("#hWork").innerHTML = '<div class="empty">데이터를 불러오지 못했어요</div>'; return; }
   const t0 = today0(), t0m = t0.getTime();
