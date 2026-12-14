@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.42";
+const APP_VERSION = "2.1.43";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -656,13 +656,14 @@ async function ensureZip() {
 $("#outSave").onclick = async () => {
   if (!out) return;
   const copied = await copyText();
+  if (out.zipSaved) { openBandWrite(out.text); return; } // 이미 저장했으면 또 저장하지 않고 밴드만 다시 연다
   let zf; try { zf = await ensureZip(); } catch (e) { toast("압축파일을 만들지 못했어요: " + (e.message || e), 6000); return; }
   if (/iPhone|iPad|iPod/.test(navigator.userAgent) && navigator.canShare && navigator.canShare({ files: [zf] })) {
     try { await navigator.share({ files: [zf], text: out.text }); $("#outSave").textContent = "✓ 밴드로 보냈어요"; return; }
     catch (e) { if (e.name === "AbortError") return; }
   }
-  saveFlat([zf]);
-  $("#outSave").textContent = "✓ 압축파일 저장됨 (다시 하려면 누르기)";
+  saveFlat([zf]); out.zipSaved = true;
+  $("#outSave").textContent = "✓ 저장 완료 · 밴드 다시 열기";
   bandNote(`압축파일 "${zf.name}"을 다운로드 폴더에 저장했어요. 밴드 글쓰기가 열리면 올릴 밴드를 고르고 📎파일 → 왼쪽 위 ≡ → 다운로드에서 이 파일을 첨부하세요. 풀면 엑셀과 사진이 폴더 없이 같이 들어 있어요.${copied ? " 글 내용이 안 채워져 있으면 붙여넣기 하세요(복사돼 있어요)." : ""}`);
   toast("압축파일 저장 완료 — 밴드 글쓰기를 여는 중…", 4000);
   setTimeout(() => openBandWrite(out.text), 900); // 다운로드가 먼저 시작되게 잠깐 뒤에 (버튼 누른 지 5초 안이라 팝업 허용됨)
