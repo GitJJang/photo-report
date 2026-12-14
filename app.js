@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.35";
+const APP_VERSION = "2.1.36";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -17,6 +17,7 @@ let tpl = null, tplInfo = null, out = null, deferredInstall = null;
 /* ---------- 저장(IndexedDB): 앱을 닫았다 열어도 작업이 남게 ---------- */
 const idb = () => new Promise((res, rej) => { const r = indexedDB.open("sdj-app", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 async function idbGet(k) { const db = await idb(); return new Promise((res, rej) => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
+async function idbDel(k) { const db = await idb(); return new Promise((res, rej) => { const t = db.transaction("kv", "readwrite"); t.objectStore("kv").delete(k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); }
 async function idbSet(k, v) { const db = await idb(); return new Promise((res, rej) => { const t = db.transaction("kv", "readwrite"); t.objectStore("kv").put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); }
 let saveT = null;
 function saveSoon() { clearTimeout(saveT); saveT = setTimeout(() => { idbSet("state", { jobs: S.jobs, tray: S.tray, seq: S.seq }).catch(() => {}); }, 400); }
@@ -405,9 +406,14 @@ async function showPrevRec(i) {
   $("#prevAct").innerHTML = `<button class="btn" data-act="edit" data-i="${i}">✏️ 수정</button><button class="btn danger" data-act="del" data-i="${i}">🗑 삭제</button>`;
   $("#prevMore").innerHTML = nav + `<p class="note">${r.maker ? "작성자 " + esc(r.maker) : ""}</p>` + (r.fileUrl ? `<button class="btn" data-url="${esc(r.fileUrl)}" style="width:100%;margin-bottom:8px">📄 사무실에 올린 사진대지 파일 열기</button>` : "");
   $("#prevBack").hidden = false;
+  const kept = await findKept(r.id);
+  if (prevList[i] !== r || !$("#prevMore")) return;
+  if (kept) $("#prevMore").insertAdjacentHTML("afterbegin", `<button class="btn primary" data-resend="${esc(kept.key)}" style="width:100%;margin:8px 0">📤 이 사진대지 다시 보내기 (밴드·사무실)</button>`);
+  else if (p) $("#prevMore").insertAdjacentHTML("beforeend", `<p class="note">원본 파일은 폰에 남아 있지 않아요 (최근 7일·5묶음까지만 보관, 2.1.36 이전에 만든 건 보관 안 됨).</p>`);
 }
 $("#prevMore").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-pv],[data-url]"); if (!b) return;
+  const b = e.target.closest("[data-pv],[data-url],[data-resend]"); if (!b) return;
+  if (b.dataset.resend) return reopenKept(b.dataset.resend);
   if (b.dataset.url) window.open(b.dataset.url, "_blank"); else showPrevRec(+b.dataset.pv);
 });
 function openHistPrev(list, i) { prevList = list.slice(); showPrevRec(i || 0); }
@@ -479,7 +485,7 @@ $("#make").onclick = async () => {
     // 안드로이드 크롬은 zip·엑셀 파일 공유를 막는다(사진·pdf 등만, 한 번에 10개까지) → 엑셀은 폰에 저장 후 첨부
     out.photos = ready.flatMap((j) => { const xj = xjob(j), pn2 = new Set(); return [...j.before, ...j.after].map((p, idx) => new File([p.blob], uniqueIn(pn2, XlsmCore.photoName(xj, idx + 1, "jpg")), { type: "image/jpeg" })); });
     out.xlsxFiles = parts.map((p) => p.files.find((f) => f.kind === "xlsx")).filter(Boolean).map((f) => new File([f.blob], f.name, { type: f.type }));
-    $("#outUp").disabled = false; $("#outUp").textContent = "① 사무실로 올리기"; resetOutButtons();
+    $("#outUp").disabled = false; $("#outUp").textContent = "① 사무실로 올리기"; resetOutButtons(); $("#outTitle").textContent = "사진대지를 만들었어요"; keepOut(out);
     S.tray = []; S.sel = null; // 받은 사진함은 사진대지를 만들면 비운다
     $("#outBack").hidden = false;
   } catch (e) { toast("만들지 못했어요: " + (e.message || e)); }
@@ -537,7 +543,8 @@ $("#outUp").onclick = async () => {
     const box = (await idbGet("outbox").catch(() => null)) || [];
     await idbSet("outbox", box.concat(out.parts)); out.sent = true;
     // 올릴 파일은 이미 보관함(outbox)에 안전하게 들어갔으니, 올린 작업의 사진·입력값은 바로 비운다
-    S.jobs = S.jobs.filter((j) => !out.ids.includes(j.id)); S.tray = []; S.sel = null; renderJobs(); renderPhotoRecent();
+    if (!out.restored) { S.jobs = S.jobs.filter((j) => !out.ids.includes(j.id)); S.tray = []; S.sel = null; renderJobs(); }
+    renderPhotoRecent();
     b.textContent = "올리는 중…";
     const r = await flushOutbox((n, l) => (b.textContent = `올리는 중… (${l}건 남음)`));
     if (!r.left) { b.textContent = "✓ 사무실로 올렸어요"; toast(`사진대지 ${r.ok}건을 사무실로 올렸어요.`, 4000); }
@@ -549,6 +556,39 @@ async function autoFlush() {
   const r = await flushOutbox(); if (r && r.ok) toast(`대기 중이던 사진대지 ${r.ok}건을 사무실로 올렸어요.${r.left ? ` (${r.left}건 남음)` : ""}`, 5000);
 }
 window.addEventListener("online", autoFlush);
+/* 만든 사진대지 원본(엑셀+사진)을 폰에 보관(최근 5묶음·7일) → '최근 만든 사진대지'에서 다시 보내기 */
+const KEEP_OUTS = 5, KEEP_DAYS = 7;
+async function keepOut(o) {
+  try {
+    const key = "outfile:" + Date.now();
+    await idbSet(key, { parts: o.parts, text: o.text });
+    let idx = (await idbGet("outs").catch(() => null)) || [];
+    idx.push({ key, ts: Date.now(), hist: o.parts.map((p) => String(p.histId)) });
+    const cut = Date.now() - KEEP_DAYS * 864e5;
+    const drop = idx.filter((x, i) => x.ts < cut || i < idx.length - KEEP_OUTS);
+    for (const d of drop) await idbDel(d.key).catch(() => {});
+    await idbSet("outs", idx.filter((x) => !drop.includes(x)));
+  } catch (e) {}
+}
+async function findKept(histId) {
+  const idx = (await idbGet("outs").catch(() => null)) || [];
+  return idx.slice().reverse().find((x) => x.hist.includes(String(histId))) || null;
+}
+function buildOut(parts, text) {
+  const mk = (kind) => parts.flatMap((p) => p.files.filter((f) => f.kind === kind).map((f) => new File([f.blob], f.name, { type: f.type })));
+  return { parts, text, ids: [], sent: false, photos: mk("photo"), xlsxFiles: mk("xlsx") };
+}
+async function reopenKept(key) {
+  const d = await idbGet(key).catch(() => null);
+  if (!d || !d.parts) { toast("보관된 원본을 찾지 못했어요.", 4000); return; }
+  out = buildOut(d.parts, d.text); out.restored = true;
+  resetOutButtons();
+  $("#outTitle").textContent = "최근 만든 사진대지 다시 보내기";
+  $("#outInfo").textContent = `사진대지 ${d.parts.length}건 · 엑셀 ${out.xlsxFiles.length}개 + 사진 ${out.photos.length}장`;
+  $("#outUp").disabled = false; $("#outUp").textContent = "① 사무실로 올리기";
+  $("#prevBack").hidden = true; $("#outBack").hidden = false;
+}
+
 /* 안드로이드 크롬 공유 제한: 한 번에 사진 10개·약 50MB까지, 엑셀(xlsx)·zip은 공유 자체가 막힘(canShare는 true로 나와도 share에서 거부됨)
    → 사진은 10장·45MB 단위로 나눠 공유, 엑셀은 폴더 없이 폰에 따로 저장 */
 const SHARE_MAX_FILES = 10, SHARE_MAX_BYTES = 45 * 1048576;
