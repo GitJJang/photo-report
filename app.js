@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.43";
+const APP_VERSION = "2.1.44";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -408,7 +408,7 @@ async function showPrevRec(i) {
   $("#prevBack").hidden = false;
   const kept = await findKept(r.id);
   if (prevList[i] !== r || !$("#prevMore")) return;
-  if (kept) $("#prevMore").insertAdjacentHTML("afterbegin", `<button class="btn primary" data-resend="${esc(kept.key)}" style="width:100%;margin:8px 0">📤 이 사진대지 다시 보내기 (밴드·사무실)</button>`);
+  if (kept) $("#prevMore").insertAdjacentHTML("afterbegin", `<button class="btn primary" data-resend="${esc(kept.key)}" style="width:100%;margin:8px 0">📤 이 사진대지 다시 보내기 (밴드)</button>`);
   else if (p) $("#prevMore").insertAdjacentHTML("beforeend", `<p class="note">원본 파일은 폰에 남아 있지 않아요 (최근 7일·5묶음까지만 보관, 2.1.36 이전에 만든 건 보관 안 됨).</p>`);
 }
 $("#prevMore").addEventListener("click", (e) => {
@@ -477,7 +477,7 @@ $("#make").onclick = async () => {
       lines.push([xj.place, xj.work, xj.status].filter(Boolean).join(" "));
     }
     parts.forEach((p, i) => (p.histId = histIds[i]));
-    logHistory(ready, histIds).catch(() => {});
+    logHistory(ready, histIds).then(() => renderPhotoRecent()).catch(() => {});
     btn.textContent = "압축하는 중…";
     const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
     out = { blob, name: `사진대지_${ymd(new Date())}_${String(new Date().getHours()).padStart(2, "0")}${String(new Date().getMinutes()).padStart(2, "0")}.zip`, ids: ready.map((j) => j.id), parts, sent: false, text: bandText(ready, lines, parts) };
@@ -485,7 +485,7 @@ $("#make").onclick = async () => {
     // 안드로이드 크롬은 zip·엑셀 파일 공유를 막는다(사진·pdf 등만, 한 번에 10개까지) → 엑셀은 폰에 저장 후 첨부
     out.photos = ready.flatMap((j) => { const xj = xjob(j), pn2 = new Set(); return [...j.before, ...j.after].map((p, idx) => new File([p.blob], uniqueIn(pn2, XlsmCore.photoName(xj, idx + 1, "jpg")), { type: "image/jpeg" })); });
     out.xlsxFiles = parts.map((p) => p.files.find((f) => f.kind === "xlsx")).filter(Boolean).map((f) => new File([f.blob], f.name, { type: f.type }));
-    $("#outUp").disabled = false; $("#outUp").textContent = "① 사무실로 올리기"; resetOutButtons(); $("#outTitle").textContent = "사진대지를 만들었어요"; keepOut(out);
+    $("#outUp").disabled = false; $("#outUp").textContent = "① 사무실로 올리기"; resetOutButtons(); $("#outTitle").textContent = "사진대지를 만들었어요"; out.kept = keepOut(out);
     S.tray = []; S.sel = null; // 받은 사진함은 사진대지를 만들면 비운다
     $("#outBack").hidden = false;
   } catch (e) { toast("만들지 못했어요: " + (e.message || e)); }
@@ -576,7 +576,8 @@ async function keepOut(o) {
     const drop = idx.filter((x, i) => x.ts < cut || i < idx.length - KEEP_OUTS);
     for (const d of drop) await idbDel(d.key).catch(() => {});
     await idbSet("outs", idx.filter((x) => !drop.includes(x)));
-  } catch (e) {}
+    return true;
+  } catch (e) { return false; }
 }
 async function findKept(histId) {
   const idx = (await idbGet("outs").catch(() => null)) || [];
@@ -622,6 +623,7 @@ function saveFlat(files) {
 }
 const copyText = async () => { try { await navigator.clipboard.writeText(out.text); return true; } catch (e) { return false; } };
 function resetOutButtons() {
+  $("#outClear").hidden = false;
   $("#outSave").textContent = "밴드로 올리기 (압축파일)"; $("#outShare").textContent = "사진 + 문구 보내기";
   const n = $("#outBandNote"); if (n) { n.textContent = ""; n.hidden = true; }
 }
@@ -663,6 +665,11 @@ $("#outSave").onclick = async () => {
     catch (e) { if (e.name === "AbortError") return; }
   }
   saveFlat([zf]); out.zipSaved = true;
+  // 저장한 작업은 카드에서 비운다(안 비우면 다음에 만들 때 또 들어가 중복됨). 원본은 '최근 만든 사진대지'에 7일 보관돼 다시 보낼 수 있음
+  if (!out.restored && out.ids && out.ids.length && (await out.kept)) {
+    S.jobs = S.jobs.filter((j) => !out.ids.includes(j.id)); S.tray = []; S.sel = null; renderJobs(); renderPhotoRecent();
+    $("#outClear").hidden = true;
+  }
   $("#outSave").textContent = "✓ 저장 완료 · 밴드 다시 열기";
   bandNote(`압축파일 "${zf.name}"을 다운로드 폴더에 저장했어요. 밴드 글쓰기가 열리면 올릴 밴드를 고르고 📎파일 → 왼쪽 위 ≡ → 다운로드에서 이 파일을 첨부하세요. 풀면 엑셀과 사진이 폴더 없이 같이 들어 있어요.${copied ? " 글 내용이 안 채워져 있으면 붙여넣기 하세요(복사돼 있어요)." : ""}`);
   toast("압축파일 저장 완료 — 밴드 글쓰기를 여는 중…", 4000);
