@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.32";
+const APP_VERSION = "2.1.33";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -557,9 +557,22 @@ $("#outShare").onclick = async () => {
   try { await navigator.share({ files: out.photos, text: out.text }); if (copied) toast("문구도 복사돼 있어요. 글자가 안 보이면 입력창에 붙여넣으세요.", 5000); }
   catch (e) { if (e.name !== "AbortError") toast("보내지 못했어요 (" + e.name + ": " + e.message + ")", 6000); }
 };
-$("#outSave").onclick = () => {
-  if (!out) return; const a = document.createElement("a"); a.href = URL.createObjectURL(out.blob); a.download = out.name; document.body.appendChild(a); a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); toast("저장했어요. 이제 카톡 대화방 ＋ → 파일 → 다운로드에서 보내세요.", 5000);
+$("#outSave").onclick = async () => {
+  if (!out) return;
+  // 카톡과 마찬가지로 밴드도 같이 보낸 글자를 빼는 경우가 있어서, 문구는 클립보드에도 복사해 둔다
+  let copied = false; try { await navigator.clipboard.writeText(out.text); copied = true; } catch (e) {}
+  const canFiles = navigator.canShare && out.photos && out.photos.length && navigator.canShare({ files: out.photos });
+  if (!canFiles) {
+    // 공유가 안 되는 기기(주로 PC)에서는 파일로 저장해 두고 밴드 앱·웹에서 직접 올리게 안내
+    const a = document.createElement("a"); a.href = URL.createObjectURL(out.blob); a.download = out.name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    toast(copied ? "이 화면에서는 바로 공유가 안 돼서 파일로 저장했어요. 문구도 복사했으니 밴드에서 직접 올려주세요." : "이 화면에서는 바로 공유가 안 돼서 파일로 저장했어요. 밴드에서 직접 올려주세요.", 6000);
+    return;
+  }
+  try {
+    await navigator.share({ files: out.photos, text: out.text });
+    if (copied) toast("공유 목록에서 '밴드'를 고르고, 올릴 밴드를 선택하면 올라가요. (문구도 복사돼 있어요)", 6000);
+  } catch (e) { if (e.name !== "AbortError") toast("보내지 못했어요 (" + e.name + ": " + e.message + ")", 6000); }
 };
 $("#outClear").onclick = (e) => {
   const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "정말 지울까요? 한 번 더 누르세요"; setTimeout(() => { b.dataset.sure = ""; b.textContent = "보낸 작업 지우기"; }, 4000); return; }
