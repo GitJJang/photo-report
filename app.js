@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.41";
+const APP_VERSION = "2.1.42";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -480,7 +480,7 @@ $("#make").onclick = async () => {
     logHistory(ready, histIds).catch(() => {});
     btn.textContent = "압축하는 중…";
     const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
-    out = { blob, name: `사진대지_${ymd(new Date())}_${String(new Date().getHours()).padStart(2, "0")}${String(new Date().getMinutes()).padStart(2, "0")}.zip`, ids: ready.map((j) => j.id), parts, sent: false, text: lines.join("\n") + "\n(사진대지 앱 등록)" };
+    out = { blob, name: `사진대지_${ymd(new Date())}_${String(new Date().getHours()).padStart(2, "0")}${String(new Date().getMinutes()).padStart(2, "0")}.zip`, ids: ready.map((j) => j.id), parts, sent: false, text: bandText(ready, lines, parts) };
     $("#outInfo").textContent = `사진대지 ${ready.length}건 + 이름 바꾼 사진이 압축파일 하나에 들어 있어요. (${(blob.size / 1048576).toFixed(1)}MB)`;
     // 안드로이드 크롬은 zip·엑셀 파일 공유를 막는다(사진·pdf 등만, 한 번에 10개까지) → 엑셀은 폰에 저장 후 첨부
     out.photos = ready.flatMap((j) => { const xj = xjob(j), pn2 = new Set(); return [...j.before, ...j.after].map((p, idx) => new File([p.blob], uniqueIn(pn2, XlsmCore.photoName(xj, idx + 1, "jpg")), { type: "image/jpeg" })); });
@@ -556,6 +556,14 @@ async function autoFlush() {
   const r = await flushOutbox(); if (r && r.ok) toast(`대기 중이던 사진대지 ${r.ok}건을 사무실로 올렸어요.${r.left ? ` (${r.left}건 남음)` : ""}`, 5000);
 }
 window.addEventListener("online", autoFlush);
+/* 밴드 글 내용: 밴드 글엔 제목 칸이 없어서 첫 줄을 제목처럼 쓴다 */
+function bandText(ready, lines, parts) {
+  const d = String((ready[0] && ready[0].date) || ymd(new Date()));
+  const md = /^\d{8}$/.test(d) ? `${+d.slice(4, 6)}/${+d.slice(6, 8)}` : d;
+  const title = `[사진대지] ${md} ${lines[0] || ""}${lines.length > 1 ? ` 외 ${lines.length - 1}건` : ""}`.trim();
+  const nx = parts.reduce((a, p) => a + p.files.filter((f) => f.kind === "xlsx").length, 0), np = parts.reduce((a, p) => a + p.files.filter((f) => f.kind === "photo").length, 0);
+  return [title, "", ...lines.map((l) => "• " + l), "", `첨부: 엑셀 ${nx}개 · 사진 ${np}장`].join("\n");
+}
 /* 만든 사진대지 원본(엑셀+사진)을 폰에 보관(최근 5묶음·7일) → '최근 만든 사진대지'에서 다시 보내기 */
 const KEEP_OUTS = 5, KEEP_DAYS = 7;
 async function keepOut(o) {
