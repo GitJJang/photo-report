@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.33";
+const APP_VERSION = "2.1.34";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -476,8 +476,11 @@ $("#make").onclick = async () => {
     const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
     out = { blob, name: `사진대지_${ymd(new Date())}.zip`, ids: ready.map((j) => j.id), parts, sent: false, text: lines.join("\n") + "\n(사진대지 앱 등록)" };
     $("#outInfo").textContent = `사진대지 ${ready.length}건 + 이름 바꾼 사진이 압축파일 하나에 들어 있어요. (${(blob.size / 1048576).toFixed(1)}MB)`;
-    // 안드로이드 크롬은 zip·엑셀 파일 공유를 막는다(사진·pdf 등만 허용) → 압축파일은 저장 후 카톡에서 첨부
+    // 안드로이드 크롬은 zip 파일 공유는 막는다(사진·pdf·엑셀 등 개별 파일은 보통 허용) → zip은 안 되면 저장 후 수동 첨부
     out.photos = ready.flatMap((j) => { const xj = xjob(j), pn2 = new Set(); return [...j.before, ...j.after].map((p, idx) => new File([p.blob], uniqueIn(pn2, XlsmCore.photoName(xj, idx + 1, "jpg")), { type: "image/jpeg" })); });
+    // 여러 건을 한 번에 올릴 때 폴더 구분 없이 사진+엑셀을 한꺼번에 공유하기 위한 '펼친' 파일 목록(zip 아님, 이름은 이미 겹치지 않게 정해둠)
+    out.allFiles = parts.flatMap((p) => p.files.map((f) => new File([f.blob], f.name, { type: f.type })));
+    out.xlsxFiles = parts.map((p) => p.files.find((f) => f.kind === "xlsx")).filter(Boolean).map((f) => new File([f.blob], f.name, { type: f.type }));
     $("#outUp").disabled = false; $("#outUp").textContent = "① 사무실로 올리기";
     S.tray = []; S.sel = null; // 받은 사진함은 사진대지를 만들면 비운다
     $("#outBack").hidden = false;
@@ -557,22 +560,41 @@ $("#outShare").onclick = async () => {
   try { await navigator.share({ files: out.photos, text: out.text }); if (copied) toast("문구도 복사돼 있어요. 글자가 안 보이면 입력창에 붙여넣으세요.", 5000); }
   catch (e) { if (e.name !== "AbortError") toast("보내지 못했어요 (" + e.name + ": " + e.message + ")", 6000); }
 };
+/* 여러 파일을 zip 없이 그대로(펼쳐서) 폰에 내려받기 — 폴더 구분 없이 밴드 '파일' 첨부에서 바로 고르게 */
+function saveFlat(files) {
+  files.forEach((f, i) => {
+    setTimeout(() => {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    }, i * 300);
+  });
+}
 $("#outSave").onclick = async () => {
   if (!out) return;
   // 카톡과 마찬가지로 밴드도 같이 보낸 글자를 빼는 경우가 있어서, 문구는 클립보드에도 복사해 둔다
   let copied = false; try { await navigator.clipboard.writeText(out.text); copied = true; } catch (e) {}
-  const canFiles = navigator.canShare && out.photos && out.photos.length && navigator.canShare({ files: out.photos });
-  if (!canFiles) {
-    // 공유가 안 되는 기기(주로 PC)에서는 파일로 저장해 두고 밴드 앱·웹에서 직접 올리게 안내
-    const a = document.createElement("a"); a.href = URL.createObjectURL(out.blob); a.download = out.name; document.body.appendChild(a); a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
-    toast(copied ? "이 화면에서는 바로 공유가 안 돼서 파일로 저장했어요. 문구도 복사했으니 밴드에서 직접 올려주세요." : "이 화면에서는 바로 공유가 안 돼서 파일로 저장했어요. 밴드에서 직접 올려주세요.", 6000);
-    return;
+  // 1순위: 사진+엑셀을 폴더 없이 한꺼번에 공유(여러 건이어도 한 번에 올라감)
+  const canAll = navigator.canShare && out.allFiles && out.allFiles.length && navigator.canShare({ files: out.allFiles });
+  if (canAll) {
+    try {
+      await navigator.share({ files: out.allFiles, text: out.text });
+      if (copied) toast("공유 목록에서 '밴드'를 고르고, 올릴 밴드를 선택하면 사진·엑셀이 한꺼번에 올라가요. (문구도 복사돼 있어요)", 6000);
+      return;
+    } catch (e) { if (e.name !== "AbortError") { toast("보내지 못했어요 (" + e.name + ": " + e.message + ")", 6000); return; } return; }
   }
-  try {
-    await navigator.share({ files: out.photos, text: out.text });
-    if (copied) toast("공유 목록에서 '밴드'를 고르고, 올릴 밴드를 선택하면 올라가요. (문구도 복사돼 있어요)", 6000);
-  } catch (e) { if (e.name !== "AbortError") toast("보내지 못했어요 (" + e.name + ": " + e.message + ")", 6000); }
+  // 2순위: 사진만 공유(엑셀은 이 폰에서 같이 공유가 안 됨) + 엑셀은 펼쳐서 따로 저장
+  const canPhotos = navigator.canShare && out.photos && out.photos.length && navigator.canShare({ files: out.photos });
+  if (canPhotos) {
+    try {
+      await navigator.share({ files: out.photos, text: out.text });
+      if (out.xlsxFiles && out.xlsxFiles.length) { saveFlat(out.xlsxFiles); toast("사진은 공유했고, 엑셀 파일은 폴더 없이 따로 저장했어요. 밴드 글쓰기 '파일' 버튼으로 추가해 주세요.", 7000); }
+      else if (copied) toast("공유 목록에서 '밴드'를 고르고, 올릴 밴드를 선택하면 올라가요. (문구도 복사돼 있어요)", 6000);
+      return;
+    } catch (e) { if (e.name !== "AbortError") toast("보내지 못했어요 (" + e.name + ": " + e.message + ")", 6000); return; }
+  }
+  // 3순위: 공유 자체가 안 되는 기기(주로 PC) — 폴더 없이 전부 따로 저장
+  saveFlat([...(out.xlsxFiles || []), ...(out.photos || [])]);
+  toast(copied ? "이 화면에서는 바로 공유가 안 돼서 파일로 저장했어요(폴더 없음). 문구도 복사했으니 밴드에서 직접 올려주세요." : "이 화면에서는 바로 공유가 안 돼서 파일로 저장했어요(폴더 없음). 밴드에서 직접 올려주세요.", 7000);
 };
 $("#outClear").onclick = (e) => {
   const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "정말 지울까요? 한 번 더 누르세요"; setTimeout(() => { b.dataset.sure = ""; b.textContent = "보낸 작업 지우기"; }, 4000); return; }
