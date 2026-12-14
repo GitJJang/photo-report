@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.39";
+const APP_VERSION = "2.1.40";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -610,7 +610,7 @@ function saveFlat(files) {
 }
 const copyText = async () => { try { await navigator.clipboard.writeText(out.text); return true; } catch (e) { return false; } };
 function resetOutButtons() {
-  $("#outSave").textContent = "밴드로 올리기"; $("#outShare").textContent = "사진 + 문구 보내기";
+  $("#outSave").textContent = "다운로드 하기"; $("#outShare").textContent = "사진 + 문구 보내기";
   const n = $("#outBandNote"); if (n) { n.textContent = ""; n.hidden = true; }
 }
 const bandNote = (t) => { const n = $("#outBandNote"); if (n) { n.textContent = t; n.hidden = !t; } };
@@ -619,7 +619,7 @@ const bandNote = (t) => { const n = $("#outBandNote"); if (n) { n.textContent = 
 $("#outShare").onclick = async () => {
   if (!out) return;
   const copied = await copyText();
-  if (!canSharePhotos()) { toast(copied ? "문구를 복사했어요. 이 화면에서는 사진 공유가 안 돼요 — '밴드로 올리기'로 폰에 저장해 보내세요." : "공유할 수 없어요. '밴드로 올리기'로 폰에 저장해 보내세요.", 6000); return; }
+  if (!canSharePhotos()) { toast(copied ? "문구를 복사했어요. 이 화면에서는 사진 공유가 안 돼요 — '다운로드 하기'로 폰에 저장해 보내세요." : "공유할 수 없어요. '다운로드 하기'로 폰에 저장해 보내세요.", 6000); return; }
   const chunks = chunkFiles(out.photos); out.shareIdx = out.shareIdx || 0; if (out.shareIdx >= chunks.length) out.shareIdx = 0;
   const k = out.shareIdx;
   try {
@@ -636,12 +636,12 @@ $("#outShare").onclick = async () => {
 $("#outSave").onclick = async () => {
   if (!out) return;
   const copied = await copyText();
-  if (out.bandStep === 1) { openBandWrite(out.text); out.bandStep = 0; $("#outSave").textContent = "밴드로 올리기 (다시 저장하려면 누르기)"; return; }
+  if (out.bandStep === 1) { openBandWrite(out.text); out.bandStep = 0; $("#outSave").textContent = "다운로드 하기"; bandNote("밴드에서 사진은 📷사진(갤러리 → Download), 엑셀은 📎파일 → ≡ → 다운로드에서 첨부하세요."); return; }
   const files = [...(out.xlsxFiles || []), ...(out.photos || [])];
   saveFlat(files);
   out.bandStep = 1;
   $("#outSave").textContent = "② 밴드 글쓰기 열기";
-  bandNote(`엑셀 ${out.xlsxFiles.length}개 + 사진 ${out.photos.length}장을 압축 없이 다운로드 폴더에 저장하고 있어요. '여러 파일 다운로드'를 물으면 허용을 누르세요. 다 받아지면 ②를 눌러 밴드 글쓰기를 열고, 사진은 📷사진(갤러리 Download 앨범), 엑셀은 📎파일 → ≡ → 다운로드에서 첨부하세요.${copied ? " 글 내용은 복사돼 있어요." : ""}`);
+  bandNote(`엑셀 ${out.xlsxFiles.length}개, 사진 ${out.photos.length}장을 폰 다운로드 폴더에 저장했어요. "여러 파일 다운로드"를 물으면 허용을 누르세요. 밴드에 올리려면 ②를 누르세요.${copied ? " 글 내용은 복사돼 있어요." : ""}`);
   toast(`${files.length}개 파일 저장 중… 다 받아지면 ②를 누르세요.`, Math.max(4000, files.length * 400 + 1500));
 };
 /* 밴드 글쓰기 열기: 앱이 있으면 앱(bandapp://create/post), 없으면 밴드 웹 공유 화면으로 — 글 내용은 미리 채움 */
