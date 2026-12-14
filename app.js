@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.45";
+const APP_VERSION = "2.1.46"; // 올릴 때 version.json 도 같은 값으로
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -586,10 +586,23 @@ function buildOut(parts, text) {
   const mk = (kind) => parts.flatMap((p) => p.files.filter((f) => f.kind === kind).map((f) => new File([f.blob], f.name, { type: f.type })));
   return { parts, text, ids: [], sent: false, photos: mk("photo"), xlsxFiles: mk("xlsx") };
 }
+/* 예전에 보관한 묶음은 글 내용이 옛 형식이라, 교체이력에서 날짜·역·호기를 다시 뽑아 짧게 만든다 */
+async function keptText(d) {
+  try {
+    const ids = d.parts.map((p) => String(p.histId)), hist = (await idbGet("history").catch(() => null)) || [];
+    const rs = ids.map((id) => hist.find((h) => String(h.id) === id)).filter(Boolean);
+    if (rs.length) {
+      const dt = String(rs[0].date || ""), md = /^\d{8}$/.test(dt) ? `${+dt.slice(4, 6)}/${+dt.slice(6, 8)}` : dt;
+      const places = [...new Set(rs.map((r) => [r.station, r.unit ? (r.kind || "") + r.unit : ""].filter(Boolean).join(" ")).filter(Boolean))];
+      return `${md} ${places.join(", ")}`.trim();
+    }
+  } catch (e) {}
+  return d.text || "";
+}
 async function reopenKept(key) {
   const d = await idbGet(key).catch(() => null);
   if (!d || !d.parts) { toast("보관된 원본을 찾지 못했어요.", 4000); return; }
-  out = buildOut(d.parts, d.text); out.restored = true; out.name = d.name || `사진대지_${ymd(new Date())}.zip`;
+  out = buildOut(d.parts, await keptText(d)); out.restored = true; out.name = d.name || `사진대지_${ymd(new Date())}.zip`;
   resetOutButtons();
   $("#outTitle").textContent = "최근 만든 사진대지 다시 보내기";
   $("#outInfo").textContent = `사진대지 ${d.parts.length}건 · 엑셀 ${out.xlsxFiles.length}개 + 사진 ${out.photos.length}장`;
@@ -1981,8 +1994,20 @@ async function init() {
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
   }
   $("#foot").textContent = `버전 ${APP_VERSION}`;
+  checkNewVersion();
   // 앱을 열 때는 항상 홈부터 (사진 공유로 들어온 경우만 사진대지)
   showTab(location.search.includes("shared") ? "photo" : "home");
   autoFlush(); flushHistQ();
+}
+/* 깃허브 페이지는 파일을 10분 동안 캐시해서 배포 직후엔 옛 버전이 뜬다 → version.json(캐시 안 함)과 비교해 새 버전이면 파일을 새로 받고 다시 연다 */
+async function checkNewVersion() {
+  try {
+    const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) return;
+    const v = (await r.json()).v; if (!v || v === APP_VERSION) return;
+    const k = "sdj-upd-" + v; if (sessionStorage.getItem(k)) return; sessionStorage.setItem(k, "1"); // 한 번만 시도(무한 새로고침 방지)
+    if (making) return;
+    await Promise.all(["./", "index.html", "app.js", "xlsm-core.js"].map((u) => fetch(u, { cache: "reload" }).catch(() => {})));
+    toast("새 버전으로 바꾸는 중…", 1500); setTimeout(() => location.reload(), 600);
+  } catch (e) {}
 }
 init();
