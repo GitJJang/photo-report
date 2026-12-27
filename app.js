@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.46"; // 올릴 때 version.json 도 같은 값으로
+const APP_VERSION = "2.1.47"; // 올릴 때 version.json 도 같은 값으로
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -72,25 +72,59 @@ async function exifDate(file) {
   } catch (e) {}
   return null;
 }
+/* 사진 형식은 이름·type이 아니라 파일 머리 바이트로 판별 (폰마다 type이 비어 있거나 확장자가 없는 경우가 있음) */
+async function sniffKind(file) {
+  try {
+    const b = new Uint8Array(await file.slice(0, 16).arrayBuffer()), t = (i, n) => String.fromCharCode(...b.slice(i, i + n));
+    if (b[0] === 0xff && b[1] === 0xd8) return "jpeg";
+    if (t(1, 3) === "PNG") return "png";
+    if (t(0, 4) === "RIFF" && t(8, 4) === "WEBP") return "webp";
+    if (t(0, 3) === "GIF") return "gif";
+    if (t(0, 2) === "BM") return "bmp";
+    if (t(4, 4) === "ftyp" && /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1|avif|avis)/.test(t(8, 4))) return /^avi/.test(t(8, 4)) ? "avif" : "heic";
+  } catch (e) {}
+  return "";
+}
+let heicLib = null;
+function loadHeic() {
+  if (window.heic2any) return Promise.resolve(window.heic2any);
+  return heicLib || (heicLib = new Promise((ok, no) => { const s = document.createElement("script"); s.src = "vendor/heic2any.min.js"; s.onload = () => (window.heic2any ? ok(window.heic2any) : no(new Error("heic"))); s.onerror = () => { heicLib = null; no(new Error("heic")); }; document.head.appendChild(s); }));
+}
+async function decodeImg(blob) {
+  try { return await createImageBitmap(blob, { imageOrientation: "from-image" }); } catch (e) {}
+  try { return await createImageBitmap(blob); } catch (e) {}
+  const u = URL.createObjectURL(blob);
+  try { const im = new Image(); im.decoding = "async"; im.src = u; await im.decode(); return im; } finally { setTimeout(() => URL.revokeObjectURL(u), 3000); }
+}
 async function importFile(file) {
   const exif = await exifDate(file);
-  let bmp;
-  try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
-  catch (e) { throw new Error("읽을 수 없는 사진이에요(" + (file.name || "이름 없음") + "). HEIC는 jpg로 바꿔 주세요."); }
-  const sc = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * sc), h = Math.round(bmp.height * sc);
+  const kind = await sniffKind(file);
+  let src = file, bmp;
+  try { bmp = await decodeImg(src); }
+  catch (e) {
+    if (kind === "heic" || kind === "avif" || /\.(heic|heif)$/i.test(file.name || "")) {
+      try {
+        toast("아이폰 사진(HEIC)을 변환하는 중…", 2500);
+        const conv = await (await loadHeic())({ blob: file, toType: "image/jpeg", quality: 0.92 });
+        src = Array.isArray(conv) ? conv[0] : conv; bmp = await decodeImg(src);
+      } catch (e2) { throw new Error("HEIC 사진을 바꾸지 못했어요(" + (file.name || "이름 없음") + "). 인터넷이 연결돼 있는지 확인해 주세요."); }
+    } else throw new Error("읽을 수 없는 사진이에요(" + (file.name || "이름 없음") + ").");
+  }
+  const bw = bmp.width || bmp.naturalWidth, bh = bmp.height || bmp.naturalHeight;
+  const sc = Math.min(1, 2200 / Math.max(bw, bh));
+  const w = Math.round(bw * sc), h = Math.round(bh * sc);
   const c = document.createElement("canvas"); c.width = w; c.height = h;
-  c.getContext("2d").drawImage(bmp, 0, 0, w, h); bmp.close();
+  c.getContext("2d").drawImage(bmp, 0, 0, w, h); if (bmp.close) bmp.close();
   const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.9));
+  if (!blob) throw new Error("사진을 처리하지 못했어요(" + (file.name || "이름 없음") + "). 사진이 너무 클 수 있어요.");
   return { id: uid(), blob, name: file.name || "사진.jpg", w, h, time: (exif || (file.lastModified ? new Date(file.lastModified) : new Date())).getTime(), rot: null, pan: { cx: 0.5, cy: 0.5, z: 1 } };
 }
 async function importMany(files) {
-  const out2 = []; let bad = 0;
+  const out2 = []; let bad = 0, last = "";
   for (const f of files) {
-    if (!/^image\//.test(f.type) && !/\.(jpe?g|png|webp)$/i.test(f.name || "")) { bad++; continue; }
-    try { out2.push(await importFile(f)); } catch (e) { bad++; toast(e.message); }
+    try { out2.push(await importFile(f)); } catch (e) { bad++; last = e.message; }
   }
-  if (bad && !out2.length) toast("사진을 읽지 못했어요. jpg·png 사진을 골라 주세요.");
+  if (bad) toast(out2.length ? `${bad}장은 읽지 못했어요. ${last}` : last || "사진을 읽지 못했어요.", 5000);
   return out2;
 }
 
