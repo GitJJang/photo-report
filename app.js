@@ -1,6 +1,6 @@
 /* 사진대지 앱 — 업체·직원용. 서버 없이 폰 안에서만 돌아간다(사진은 어디에도 올라가지 않음). */
 "use strict";
-const APP_VERSION = "2.1.47"; // 올릴 때 version.json 도 같은 값으로
+const APP_VERSION = "2.1.48"; // 올릴 때 version.json 도 같은 값으로
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
@@ -85,10 +85,20 @@ async function sniffKind(file) {
   } catch (e) {}
   return "";
 }
-let heicLib = null;
-function loadHeic() {
-  if (window.heic2any) return Promise.resolve(window.heic2any);
-  return heicLib || (heicLib = new Promise((ok, no) => { const s = document.createElement("script"); s.src = "vendor/heic2any.min.js"; s.onload = () => (window.heic2any ? ok(window.heic2any) : no(new Error("heic"))); s.onerror = () => { heicLib = null; no(new Error("heic")); }; document.head.appendChild(s); }));
+/* 고효율 사진(HEIC) 변환: 별도 스레드에서 하고, 60초 안에 안 끝나면 끊는다(예전 변환기는 일부 사진에서 끝없이 멈췄음) */
+let heicW = null, heicSeq = 0, heicIdle = 0;
+function dropHeic() { clearTimeout(heicIdle); if (heicW) heicW.terminate(); heicW = null; }
+function heicBitmap(buf) {
+  clearTimeout(heicIdle);
+  if (!heicW) heicW = new Worker("vendor/heic-worker.js");
+  const w = heicW, id = ++heicSeq;
+  return new Promise((ok, no) => {
+    const fail = (k, m) => { dropHeic(); no(Object.assign(new Error(m || k), { k })); };
+    const t = setTimeout(() => fail("time", "60초 초과"), 60000);
+    w.onmessage = (e) => { if (e.data.id !== id) return; clearTimeout(t); if (e.data.err) return fail(e.data.err, e.data.msg); heicIdle = setTimeout(dropHeic, 20000); ok(e.data.bmp); };
+    w.onerror = (e) => { clearTimeout(t); fail("lib", e.message || "worker"); };
+    w.postMessage({ id, buf }, [buf]);
+  });
 }
 async function decodeImg(blob) {
   try { return await createImageBitmap(blob, { imageOrientation: "from-image" }); } catch (e) {}
@@ -97,18 +107,19 @@ async function decodeImg(blob) {
   try { const im = new Image(); im.decoding = "async"; im.src = u; await im.decode(); return im; } finally { setTimeout(() => URL.revokeObjectURL(u), 3000); }
 }
 async function importFile(file) {
-  const exif = await exifDate(file);
-  const kind = await sniffKind(file);
-  let src = file, bmp;
+  // 구글 포토·삼성 클라우드처럼 폰에 원본이 없는 사진은 고를 수는 있어도 읽기가 막힐 수 있다 → 먼저 읽어 본다
+  let buf; try { buf = await file.arrayBuffer(); } catch (e) { throw photoErr(file, "", "폰에 원본이 없는 사진 같아요. 갤러리에서 사진을 한 번 열어 내려받은 뒤 다시 골라 주세요.", e); }
+  if (!buf.byteLength) throw photoErr(file, "", "빈 파일이에요. 갤러리에서 사진을 한 번 열어 내려받은 뒤 다시 골라 주세요.");
+  const src = new Blob([buf], { type: file.type || "" });
+  const exif = await exifDate(src);
+  const kind = await sniffKind(src);
+  let bmp;
   try { bmp = await decodeImg(src); }
   catch (e) {
-    if (kind === "heic" || kind === "avif" || /\.(heic|heif)$/i.test(file.name || "")) {
-      try {
-        toast("아이폰 사진(HEIC)을 변환하는 중…", 2500);
-        const conv = await (await loadHeic())({ blob: file, toType: "image/jpeg", quality: 0.92 });
-        src = Array.isArray(conv) ? conv[0] : conv; bmp = await decodeImg(src);
-      } catch (e2) { throw new Error("HEIC 사진을 바꾸지 못했어요(" + (file.name || "이름 없음") + "). 인터넷이 연결돼 있는지 확인해 주세요."); }
-    } else throw new Error("읽을 수 없는 사진이에요(" + (file.name || "이름 없음") + ").");
+    if (kind !== "heic" && kind !== "avif") throw photoErr(file, kind, "사진으로 열 수 없는 파일이에요.", e);
+    toast("고효율 사진(HEIC)을 변환하는 중…", 60000);
+    try { bmp = await heicBitmap(buf); }
+    catch (e2) { throw photoErr(file, kind, e2.k === "lib" ? "변환 도구를 받지 못했어요. 인터넷 연결을 확인하고 다시 넣어 주세요." : "고효율 사진 변환에 실패했어요.", e2); }
   }
   const bw = bmp.width || bmp.naturalWidth, bh = bmp.height || bmp.naturalHeight;
   const sc = Math.min(1, 2200 / Math.max(bw, bh));
@@ -119,12 +130,22 @@ async function importFile(file) {
   if (!blob) throw new Error("사진을 처리하지 못했어요(" + (file.name || "이름 없음") + "). 사진이 너무 클 수 있어요.");
   return { id: uid(), blob, name: file.name || "사진.jpg", w, h, time: (exif || (file.lastModified ? new Date(file.lastModified) : new Date())).getTime(), rot: null, pan: { cx: 0.5, cy: 0.5, z: 1 } };
 }
+/* 실패하면 원인을 바로 알 수 있게 파일 정보까지 한 화면에 보여준다(동료가 캡처해서 보내면 됨) */
+function photoErr(file, kind, why, e) {
+  const er = new Error(why);
+  er.info = `${file.name || "이름 없음"} / ${kind || file.type || "형식 모름"} / ${(file.size / 1048576).toFixed(1)}MB${e ? " / " + String(e.message || e.name || e).slice(0, 80) : ""}`;
+  return er;
+}
 async function importMany(files) {
-  const out2 = []; let bad = 0, last = "";
+  const out2 = [], bad = [];
   for (const f of files) {
-    try { out2.push(await importFile(f)); } catch (e) { bad++; last = e.message; }
+    try { out2.push(await importFile(f)); } catch (e) { bad.push(e); }
   }
-  if (bad) toast(out2.length ? `${bad}장은 읽지 못했어요. ${last}` : last || "사진을 읽지 못했어요.", 5000);
+  if (bad.length) {
+    $("#toast").hidden = true;
+    const br = (/(SamsungBrowser|KAKAOTALK|NAVER|CriOS|Chrome|Version)\/[\d.]+/.exec(navigator.userAgent) || [""])[0], os = (/Android [\d.]+|iPhone OS [\d_]+/.exec(navigator.userAgent) || [""])[0];
+    alert(`사진 ${files.length}장 중 ${bad.length}장을 넣지 못했어요.\n\n${[...new Set(bad.map((e) => e.message))].join("\n")}\n\n[원인 확인용 · 이 화면을 캡처해 주세요]\n${bad.slice(0, 3).map((e) => e.info || "").join("\n")}\n앱 ${APP_VERSION} / ${os} / ${br}`);
+  }
   return out2;
 }
 

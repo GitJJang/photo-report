@@ -1,6 +1,6 @@
 /* 오프라인 동작 + 공유 메뉴로 사진 받기 */
-const VERSION = "sdj-v2.1.47";
-const SHELL = ["./", "index.html", "app.js", "xlsm-core.js", "vendor/jszip.min.js", "template.xlsm", "data/stations.json", "data/parts.json", "data/sample.json", "data/stock.json", "data/phrases.json", "data/schedule.json", "data/acc.json", "data/contacts.json", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
+const VERSION = "sdj-v2.1.48";
+const SHELL = ["./", "index.html", "app.js", "xlsm-core.js", "vendor/jszip.min.js", "vendor/heic-worker.js", "vendor/libheif.js", "vendor/libheif.wasm", "template.xlsm", "data/stations.json", "data/parts.json", "data/sample.json", "data/stock.json", "data/phrases.json", "data/schedule.json", "data/acc.json", "data/contacts.json", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
   // 브라우저 HTTP 캐시(깃허브 10분)를 건너뛰고 서버에서 새로 받는다
@@ -24,7 +24,7 @@ self.addEventListener("fetch", (e) => {
     })());
     return;
   }
-  if (req.method !== "GET" || url.origin !== location.origin) return;
+  if (req.method !== "GET" || url.origin !== location.origin || url.pathname.endsWith("/version.json")) return; // 버전 확인은 저장본을 쓰지 않는다
   // 화면·코드·목록은 인터넷이 되면 항상 최신(3초 안에 응답 없으면 저장본), 큰 파일은 저장본 먼저
   const fresh = req.mode === "navigate" || /\.(js|json|html|webmanifest)$/.test(url.pathname) || url.pathname.endsWith("/");
   e.respondWith((async () => {
